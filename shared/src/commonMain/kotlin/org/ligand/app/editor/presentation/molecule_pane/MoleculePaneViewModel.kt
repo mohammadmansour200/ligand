@@ -50,13 +50,21 @@ class MoleculePaneViewModel(
 
     init {
         viewModelScope.launch {
-            Filament.init()
-            val engine = Engine.create(Engine.Backend.DEFAULT)
-            val ibl = Res.readBytes("files/lightroom_ibl.ktx")
-            val solidColor = Res.readBytes("files/lit_color.filamat")
-            val epm = Res.readBytes("files/epm.filamat")
-            if (engine != null) _filamentResources.value =
-                FilamentResources.Ready(engine, ibl, solidColor, epm)
+            try {
+                Filament.init()
+                val engine = Engine.create(Engine.Backend.DEFAULT)
+                val ibl = Res.readBytes("files/lightroom_ibl.ktx")
+                val solidColor = Res.readBytes("files/lit_color.filamat")
+                val epm = Res.readBytes("files/epm.filamat")
+                if (engine != null) {
+                    _filamentResources.value =
+                        FilamentResources.Ready(engine, ibl, solidColor, epm)
+                } else {
+                    FilamentResources.Error(message = "Couldn't load Filament backend.")
+                }
+            } catch (e: Exception) {
+                FilamentResources.Error(message = e.stackTraceToString())
+            }
         }
     }
 
@@ -90,8 +98,10 @@ class MoleculePaneViewModel(
         }
 
         generateConformerJob?.cancel()
-        
+
         generateConformerJob = viewModelScope.launch {
+            _state.update { it.copy(isConformerLoading = true) }
+
             cheminformaticsDataSource.generate3DConformer(molecule)
                 .onSuccess { mol ->
                     val epmMeshData = handleComputeEpmMeshData(mol.atoms)
@@ -108,6 +118,8 @@ class MoleculePaneViewModel(
                         it.copy(conformerError = error)
                     }
                 }
+
+            _state.update { it.copy(isConformerLoading = false) }
         }
     }
 

@@ -101,13 +101,13 @@ private fun rememberEPMSurfaceInstance(
 @Composable
 fun FilamentSceneScope.EPMMoleculeSurface(
     engine: Engine,
-    meshData: EPMMeshData,
+    meshData: EPMMeshData?,
     epmMaterialBytes: ByteArray,
     isVisible: Boolean
 ) {
     val material = rememberEPMSurfaceInstance(engine, epmMaterialBytes)
 
-    if (isVisible) {
+    if (meshData != null && isVisible) {
         Mesh(
             material = material,
             positions = meshData.positions,

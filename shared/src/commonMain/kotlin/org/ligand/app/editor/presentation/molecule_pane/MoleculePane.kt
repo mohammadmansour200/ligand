@@ -1,5 +1,6 @@
 package org.ligand.app.editor.presentation.molecule_pane
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.vinceglb.filekit.FileKit
@@ -126,25 +128,29 @@ fun MoleculePane(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .background(Color.Black)
             ) {
+                val isEmptyConformer =
+                    moleculePaneState.conformer == null && !moleculePaneState.isConformerLoading
+                val isEmptyProperties =
+                    moleculePaneState.properties == null && moleculePaneState.propertiesError == null
 
-                when {
-                    filamentResources !is FilamentResources.Ready || moleculePaneState.epmMeshData == null || moleculePaneState.conformer == null -> NoMoleculeNotice(
-                        modifier = Modifier.align(
+                if (isEmptyConformer && isEmptyProperties) {
+                    NoMoleculeNotice(
+                        Modifier.align(
                             Alignment.Center
                         )
                     )
-
-                    else -> {
-                        Molecule3DViewer(
-                            filamentResources = filamentResources,
-                            conformer = moleculePaneState.conformer,
-                            epmMeshData = moleculePaneState.epmMeshData,
-                            error = moleculePaneState.conformerError,
-                            onAction = { moleculePaneOnAction(it) }
-                        )
-                        MoleculePropertiesCard(moleculePaneState)
-                    }
+                } else {
+                    Molecule3DViewer(
+                        filamentResources = filamentResources,
+                        conformer = moleculePaneState.conformer,
+                        isConformerLoading = moleculePaneState.isConformerLoading,
+                        epmMeshData = moleculePaneState.epmMeshData,
+                        error = moleculePaneState.conformerError,
+                        onAction = { moleculePaneOnAction(it) }
+                    )
+                    MoleculePropertiesCard(moleculePaneState)
                 }
             }
         }

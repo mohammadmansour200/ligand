@@ -11,6 +11,7 @@ import org.ligand.app.editor.domain.MoleculeProperties
 data class MoleculePaneState(
     val epmMeshData: EPMMeshData? = null,
     val conformer: Molecule? = null,
+    val isConformerLoading: Boolean = false,
     val properties: MoleculeProperties? = null,
     val isNamesLoading: Boolean = false,
     val conformerError: ChemistryError? = null,

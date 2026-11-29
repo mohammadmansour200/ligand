@@ -1,6 +1,5 @@
 package org.ligand.app.editor.presentation.molecule_pane.components
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroidSize
@@ -13,6 +12,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalIconButton
@@ -31,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
@@ -80,6 +80,7 @@ import ligand.shared.generated.resources.save
 import ligand.shared.generated.resources.van_der_waals
 import org.jetbrains.compose.resources.vectorResource
 import org.ligand.app.core.domain.ChemistryError
+import org.ligand.app.core.presentation.ErrorText
 import org.ligand.app.core.presentation.IconWithTooltip
 import org.ligand.app.core.presentation.toErrorText
 import org.ligand.app.editor.domain.Bond
@@ -132,327 +133,365 @@ val CAMERA_INITIAL_UP = Direction(0f, 1f, 0f)
 
 @Composable
 fun BoxScope.Molecule3DViewer(
-    filamentResources: FilamentResources.Ready,
-    conformer: Molecule,
-    epmMeshData: EPMMeshData,
+    filamentResources: FilamentResources,
+    conformer: Molecule?,
+    isConformerLoading: Boolean,
+    epmMeshData: EPMMeshData?,
     error: ChemistryError?,
     onAction: (MoleculePaneAction) -> Unit
 ) {
-    val scope = rememberCoroutineScope()
-
-    val engine = filamentResources.engine
-    val iblBytes = filamentResources.iblBytes
-    val epmMaterialBytes = filamentResources.epmMaterialBytes
-    val solidColorMaterialBytes = filamentResources.solidColorMaterialBytes
-
-    var moleculeRenderMode by remember { mutableStateOf(MoleculeRenderMode.BALL_AND_STICK) }
-    var exportMenuExpanded by remember { mutableStateOf(false) }
-
-    val cameraState = rememberCameraState(
-        initialEye = CAMERA_INITIAL_EYE,
-        initialTarget = CAMERA_INITIAL_TARGET,
-        initialUp = CAMERA_INITIAL_UP
-    )
-    val environment = rememberKtxEnvironment(
-        engine = engine,
-        ibl = { iblBytes },
-    )
-    val viewState = rememberFilamentViewState()
-
-    val scene = rememberFilamentScene(
-        engine = engine,
-    ) {
-        Environment(
-            environment = environment,
-            intensity = 10_000f,
-            rotation = Rotation.lookTowards(cameraState.target - cameraState.eye, cameraState.up)
+    when (filamentResources) {
+        is FilamentResources.Loading -> CircularProgressIndicator(
+            modifier = Modifier.size(24.dp).align(
+                Alignment.Center
+            )
         )
 
-        val template = rememberMaterial { solidColorMaterialBytes }
+        is FilamentResources.Error -> Molecule3DViewerErrorNotice(
+            errorText = ErrorText(
+                title = "Couldn't load 3D viewer",
+                body = filamentResources.message,
+                hint = null
+            ),
+            modifier = Modifier.align(Alignment.Center)
+        )
 
-        // --- ATOM SPHERES ---
-        conformer.atoms.forEach { atom ->
-            // Reference: https://en.wikipedia.org/wiki/CPK_coloring
-            val atomColor = CPK_ATOM_COLOR_MAP.getOrDefault(atom.symbol, FALLBACK_ATOM_COLOR)
-            val red = atomColor.first / MAX_COLOR_VALUE
-            val green = atomColor.second / MAX_COLOR_VALUE
-            val blue = atomColor.third / MAX_COLOR_VALUE
+        is FilamentResources.Ready -> {
+            val scope = rememberCoroutineScope()
 
-            val spaceFillingRadii =
-                ATOM_VAN_DER_WAALS_RADII_MAP.getOrDefault(
-                    atom.symbol,
-                    FALLBACK_ATOM_VAN_DER_WAALS_RADII
-                )
+            val engine = filamentResources.engine
+            val iblBytes = filamentResources.iblBytes
+            val epmMaterialBytes = filamentResources.epmMaterialBytes
+            val solidColorMaterialBytes = filamentResources.solidColorMaterialBytes
 
-            val ballAndStickRadii = spaceFillingRadii * BALL_STICK_RADII_SCALE
-            Sphere(
-                material = rememberSolidColorInstance(
-                    template = template,
-                    color = LinearColor(red, green, blue),
-                    metallic = .2f,
-                    roughness = .55f,
-                    reflectance = .5f
-                ),
-                position = Position(atom.x.toFloat(), atom.y.toFloat(), atom.z.toFloat()),
-                radius = if (moleculeRenderMode == MoleculeRenderMode.SPACE_FILLING) spaceFillingRadii else ballAndStickRadii
+            var moleculeRenderMode by remember { mutableStateOf(MoleculeRenderMode.BALL_AND_STICK) }
+            var exportMenuExpanded by remember { mutableStateOf(false) }
+
+            val cameraState = rememberCameraState(
+                initialEye = CAMERA_INITIAL_EYE,
+                initialTarget = CAMERA_INITIAL_TARGET,
+                initialUp = CAMERA_INITIAL_UP
             )
-        }
-
-        // --- BOND CYLINDERS ---
-        val bondMaterial =
-            rememberSolidColorInstance(
-                template = template,
-                color = LinearColor(.70f, .80f, 1f),
-                metallic = 1f,
-                roughness = .6f,
-                reflectance = 0f,
+            val environment = rememberKtxEnvironment(
+                engine = engine,
+                ibl = { iblBytes },
             )
-        val hydrogenBondMaterial =
-            rememberSolidColorInstance(
-                template = template,
-                color = LinearColor(.70f, .80f, 1f),
-                metallic = 1f,
-                roughness = .6f,
-                reflectance = 0f,
-                isDashed = true
-            )
-        if (moleculeRenderMode != MoleculeRenderMode.SPACE_FILLING) {
-            conformer.bonds.forEach { bond ->
-                if (bond is Bond.Ionic) return@forEach
+            val viewState = rememberFilamentViewState()
 
-                val beginAtom = conformer.atoms[bond.beginAtomIndex.toInt()]
-                val beginAtomXPos = beginAtom.x.toFloat()
-                val beginAtomYPos = beginAtom.y.toFloat()
-                val beginAtomZPos = beginAtom.z.toFloat()
-                val endAtom = conformer.atoms[bond.endAtomIndex.toInt()]
-                val endAtomXPos = endAtom.x.toFloat()
-                val endAtomYPos = endAtom.y.toFloat()
-                val endAtomZPos = endAtom.z.toFloat()
-
-                // Height is the distance between the two atoms determined by Pythagoras theorem
-                val height = sqrt(
-                    (endAtomXPos - beginAtomXPos).pow(2) + (endAtomYPos - beginAtomYPos).pow(2) + (endAtomZPos - beginAtomZPos).pow(
-                        2
+            val scene = rememberFilamentScene(
+                engine = engine,
+            ) {
+                Environment(
+                    environment = environment,
+                    intensity = 10_000f,
+                    rotation = Rotation.lookTowards(
+                        cameraState.target - cameraState.eye,
+                        cameraState.up
                     )
                 )
 
-                val initialDirection = Float3(0f, 1f, 0f)
-                val targetDirection = normalize(
-                    Float3(
-                        endAtomXPos - beginAtomXPos,
-                        endAtomYPos - beginAtomYPos,
-                        endAtomZPos - beginAtomZPos
-                    )
-                )
+                val template = rememberMaterial { solidColorMaterialBytes }
 
-                val rotationAxis = normalize(cross(initialDirection, targetDirection))
+                // --- ATOM SPHERES ---
+                conformer?.atoms?.forEach { atom ->
+                    // Reference: https://en.wikipedia.org/wiki/CPK_coloring
+                    val atomColor =
+                        CPK_ATOM_COLOR_MAP.getOrDefault(atom.symbol, FALLBACK_ATOM_COLOR)
+                    val red = atomColor.first / MAX_COLOR_VALUE
+                    val green = atomColor.second / MAX_COLOR_VALUE
+                    val blue = atomColor.third / MAX_COLOR_VALUE
 
-                val rotationAngleRadians = acos(dot(initialDirection, targetDirection))
-                val rotationAngle = rotationAngleRadians.times(180.div(PI)).toFloat()
-
-                val position = Position(
-                    beginAtomXPos,
-                    beginAtomYPos,
-                    beginAtomZPos
-                )
-
-                val cameraPosition = cameraState.eye
-                val viewVector = normalize(
-                    Float3(
-                        cameraPosition.x - beginAtomXPos,
-                        cameraPosition.y - beginAtomYPos,
-                        cameraPosition.z - beginAtomZPos
-                    )
-                )
-
-                val bondOffsetDirection = normalize(cross(targetDirection, viewVector))
-                when (bond) {
-                    is Bond.Single ->
-                        CylinderBond(
-                            bondMaterial, position, height, rotationAxis, rotationAngle
+                    val spaceFillingRadii =
+                        ATOM_VAN_DER_WAALS_RADII_MAP.getOrDefault(
+                            atom.symbol,
+                            FALLBACK_ATOM_VAN_DER_WAALS_RADII
                         )
 
-                    is Bond.Double -> {
-                        val spacing = .15f
-                        val offset = Direction(bondOffsetDirection.times(spacing))
-
-                        CylinderBond(
-                            bondMaterial,
-                            position.plus(offset),
-                            height,
-                            rotationAxis,
-                            rotationAngle
-                        )
-                        CylinderBond(
-                            bondMaterial,
-                            position.minus(offset),
-                            height,
-                            rotationAxis,
-                            rotationAngle
-                        )
-                    }
-
-                    is Bond.Triple -> {
-                        val spacing = 0.25f
-                        val offset = Direction(bondOffsetDirection.times(spacing))
-
-                        CylinderBond(
-                            bondMaterial,
-                            position.plus(offset),
-                            height,
-                            rotationAxis,
-                            rotationAngle
-                        )
-                        CylinderBond(
-                            bondMaterial,
-                            position,
-                            height,
-                            rotationAxis,
-                            rotationAngle
-                        )
-                        CylinderBond(
-                            bondMaterial,
-                            position.minus(offset),
-                            height,
-                            rotationAxis,
-                            rotationAngle
-                        )
-                    }
-
-                    is Bond.Hydrogen -> CylinderBond(
-                        hydrogenBondMaterial, position, height, rotationAxis, rotationAngle
+                    val ballAndStickRadii = spaceFillingRadii * BALL_STICK_RADII_SCALE
+                    Sphere(
+                        material = rememberSolidColorInstance(
+                            template = template,
+                            color = LinearColor(red, green, blue),
+                            metallic = .2f,
+                            roughness = .55f,
+                            reflectance = .5f
+                        ),
+                        position = Position(atom.x.toFloat(), atom.y.toFloat(), atom.z.toFloat()),
+                        radius = if (moleculeRenderMode == MoleculeRenderMode.SPACE_FILLING) spaceFillingRadii else ballAndStickRadii
                     )
                 }
-            }
-        }
 
-        // --- EPM SURFACE ---
-        val isEPMSurfaceVisible = moleculeRenderMode == MoleculeRenderMode.ELECTRON_DISTRIBUTION
-        EPMMoleculeSurface(
-            engine = engine,
-            meshData = epmMeshData,
-            epmMaterialBytes = epmMaterialBytes,
-            isVisible = isEPMSurfaceVisible
-        )
-    }
+                // --- BOND CYLINDERS ---
+                val bondMaterial =
+                    rememberSolidColorInstance(
+                        template = template,
+                        color = LinearColor(.70f, .80f, 1f),
+                        metallic = 1f,
+                        roughness = .6f,
+                        reflectance = 0f,
+                    )
+                val hydrogenBondMaterial =
+                    rememberSolidColorInstance(
+                        template = template,
+                        color = LinearColor(.70f, .80f, 1f),
+                        metallic = 1f,
+                        roughness = .6f,
+                        reflectance = 0f,
+                        isDashed = true
+                    )
+                if (moleculeRenderMode != MoleculeRenderMode.SPACE_FILLING) {
+                    conformer?.bonds?.forEach { bond ->
+                        if (bond is Bond.Ionic) return@forEach
 
-    if (error == null) {
-        // --- FILAMENT VIEW ---
-        FilamentView(
-            modifier = Modifier.fillMaxSize().background(Color.Black)
-                .freeOrbitGestures(cameraState),
-            cameraState = cameraState,
-            postProcessing = PostProcessing(
-                antiAliasing = AntiAliasing(),
-                bloom = Bloom(),
-                ambientOcclusion = AmbientOcclusion()
-            ),
-            scene = scene,
-            transparent = true,
-            viewState = viewState
-        )
+                        val beginAtom = conformer.atoms[bond.beginAtomIndex.toInt()]
+                        val beginAtomXPos = beginAtom.x.toFloat()
+                        val beginAtomYPos = beginAtom.y.toFloat()
+                        val beginAtomZPos = beginAtom.z.toFloat()
+                        val endAtom = conformer.atoms[bond.endAtomIndex.toInt()]
+                        val endAtomXPos = endAtom.x.toFloat()
+                        val endAtomYPos = endAtom.y.toFloat()
+                        val endAtomZPos = endAtom.z.toFloat()
 
-        // --- EXPORT ---
-        Box(
-            modifier = Modifier
-                .padding(8.dp)
-                .align(Alignment.TopStart)
-        ) {
-            // --- EXPORT BUTTON ---
-            FilledTonalIconButton(onClick = { exportMenuExpanded = true }) {
-                IconWithTooltip(
-                    icon = vectorResource(Res.drawable.save),
-                    text = "Export 3D model",
-                )
-            }
+                        // Height is the distance between the two atoms determined by Pythagoras theorem
+                        val height = sqrt(
+                            (endAtomXPos - beginAtomXPos).pow(2) + (endAtomYPos - beginAtomYPos).pow(
+                                2
+                            ) + (endAtomZPos - beginAtomZPos).pow(
+                                2
+                            )
+                        )
 
-            // --- EXPORT DROPDOWN MENU ---
-            DropdownMenu(
-                expanded = exportMenuExpanded,
-                onDismissRequest = { exportMenuExpanded = false },
-            ) {
-                ImageExportFormat.entries.forEach { format ->
-                    DropdownMenuItem(
-                        text = {
-                            Text(format.name)
-                        },
-                        onClick = {
-                            scope.launch {
-                                exportMenuExpanded = false
+                        val initialDirection = Float3(0f, 1f, 0f)
+                        val targetDirection = normalize(
+                            Float3(
+                                endAtomXPos - beginAtomXPos,
+                                endAtomYPos - beginAtomYPos,
+                                endAtomZPos - beginAtomZPos
+                            )
+                        )
 
-                                val imageBitmap = viewState.capture() ?: return@launch
-                                onAction(
-                                    MoleculePaneAction.OnExportImage(
-                                        imageBitmap,
-                                        format
-                                    )
+                        val rotationAxis = normalize(cross(initialDirection, targetDirection))
+
+                        val rotationAngleRadians = acos(dot(initialDirection, targetDirection))
+                        val rotationAngle = rotationAngleRadians.times(180.div(PI)).toFloat()
+
+                        val position = Position(
+                            beginAtomXPos,
+                            beginAtomYPos,
+                            beginAtomZPos
+                        )
+
+                        val cameraPosition = cameraState.eye
+                        val viewVector = normalize(
+                            Float3(
+                                cameraPosition.x - beginAtomXPos,
+                                cameraPosition.y - beginAtomYPos,
+                                cameraPosition.z - beginAtomZPos
+                            )
+                        )
+
+                        val bondOffsetDirection = normalize(cross(targetDirection, viewVector))
+                        when (bond) {
+                            is Bond.Single ->
+                                CylinderBond(
+                                    bondMaterial, position, height, rotationAxis, rotationAngle
+                                )
+
+                            is Bond.Double -> {
+                                val spacing = .15f
+                                val offset = Direction(bondOffsetDirection.times(spacing))
+
+                                CylinderBond(
+                                    bondMaterial,
+                                    position.plus(offset),
+                                    height,
+                                    rotationAxis,
+                                    rotationAngle
+                                )
+                                CylinderBond(
+                                    bondMaterial,
+                                    position.minus(offset),
+                                    height,
+                                    rotationAxis,
+                                    rotationAngle
                                 )
                             }
-                        },
-                    )
-                }
 
-                HorizontalDivider()
+                            is Bond.Triple -> {
+                                val spacing = 0.25f
+                                val offset = Direction(bondOffsetDirection.times(spacing))
 
-                ChemicalExportFormat.entries.forEach { format ->
-                    DropdownMenuItem(
-                        text = {
-                            Text(format.name)
-                        },
-                        onClick = {
-                            exportMenuExpanded = false
-
-                            onAction(
-                                MoleculePaneAction.OnExportChemicalFile(
-                                    molecule = conformer,
-                                    format = format
+                                CylinderBond(
+                                    bondMaterial,
+                                    position.plus(offset),
+                                    height,
+                                    rotationAxis,
+                                    rotationAngle
                                 )
-                            )
-                        },
-                    )
-                }
-            }
-        }
+                                CylinderBond(
+                                    bondMaterial,
+                                    position,
+                                    height,
+                                    rotationAxis,
+                                    rotationAngle
+                                )
+                                CylinderBond(
+                                    bondMaterial,
+                                    position.minus(offset),
+                                    height,
+                                    rotationAxis,
+                                    rotationAngle
+                                )
+                            }
 
-        // --- 3D MODEL MODE BUTTONS ---
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.padding(8.dp).align(Alignment.TopEnd)) {
-            moleculeRenderModeOptions.forEachIndexed { index, (icon, label, mode) ->
-                SegmentedButton(
-                    shape = SegmentedButtonDefaults.itemShape(
-                        index = index,
-                        count = moleculeRenderModeOptions.size
-                    ),
-                    onClick = { moleculeRenderMode = mode },
-                    selected = moleculeRenderMode == mode,
-                    label = {
-                        IconWithTooltip(
-                            icon = vectorResource(icon),
-                            text = label,
-                        )
+                            is Bond.Hydrogen -> CylinderBond(
+                                hydrogenBondMaterial, position, height, rotationAxis, rotationAngle
+                            )
+                        }
                     }
+                }
+
+                // --- EPM SURFACE ---
+                val isEPMSurfaceVisible =
+                    moleculeRenderMode == MoleculeRenderMode.ELECTRON_DISTRIBUTION
+                EPMMoleculeSurface(
+                    engine = engine,
+                    meshData = epmMeshData,
+                    epmMaterialBytes = epmMaterialBytes,
+                    isVisible = isEPMSurfaceVisible
                 )
             }
-        }
 
-        // --- RESET CAMERA BUTTON ---
-        FilledTonalIconButton(
-            modifier = Modifier.padding(16.dp).align(Alignment.BottomStart),
-            onClick = {
-                cameraState.eye = CAMERA_INITIAL_EYE
-                cameraState.target = CAMERA_INITIAL_TARGET
-                cameraState.up = CAMERA_INITIAL_UP
-            }
-        ) {
-            IconWithTooltip(
-                icon = vectorResource(Res.drawable.reset_camera),
-                text = "Reset Camera",
+            // --- CONFORMER GENERATION PROGRESS INDICATOR ---
+            if (isConformerLoading) CircularProgressIndicator(
+                modifier = Modifier.size(24.dp).align(
+                    Alignment.Center
+                )
+            )
+
+            if (error == null) {
+                // --- FILAMENT VIEW ---
+                FilamentView(
+                    modifier = Modifier.fillMaxSize().freeOrbitGestures(cameraState),
+                    cameraState = cameraState,
+                    postProcessing = PostProcessing(
+                        antiAliasing = AntiAliasing(),
+                        bloom = Bloom(),
+                        ambientOcclusion = AmbientOcclusion()
+                    ),
+                    scene = scene,
+                    transparent = true,
+                    viewState = viewState
+                )
+
+                // --- EXPORT ---
+                Box(
+                    modifier = Modifier
+                        .padding(8.dp)
+                        .align(Alignment.TopStart)
+                ) {
+                    // --- EXPORT BUTTON ---
+                    FilledTonalIconButton(onClick = { exportMenuExpanded = true }) {
+                        IconWithTooltip(
+                            icon = vectorResource(Res.drawable.save),
+                            text = "Export 3D model",
+                        )
+                    }
+
+                    // --- EXPORT DROPDOWN MENU ---
+                    if (conformer != null) {
+                        DropdownMenu(
+                            expanded = exportMenuExpanded,
+                            onDismissRequest = { exportMenuExpanded = false },
+                        ) {
+                            ImageExportFormat.entries.forEach { format ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(format.name)
+                                    },
+                                    onClick = {
+                                        scope.launch {
+                                            exportMenuExpanded = false
+
+                                            val imageBitmap = viewState.capture() ?: return@launch
+                                            onAction(
+                                                MoleculePaneAction.OnExportImage(
+                                                    imageBitmap,
+                                                    format
+                                                )
+                                            )
+                                        }
+                                    },
+                                )
+                            }
+
+                            HorizontalDivider()
+
+                            ChemicalExportFormat.entries.forEach { format ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(format.name)
+                                    },
+                                    onClick = {
+                                        exportMenuExpanded = false
+
+                                        onAction(
+                                            MoleculePaneAction.OnExportChemicalFile(
+                                                molecule = conformer,
+                                                format = format
+                                            )
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // --- 3D MODEL MODE BUTTONS ---
+                SingleChoiceSegmentedButtonRow(
+                    modifier = Modifier.padding(8.dp).align(Alignment.TopEnd)
+                ) {
+                    moleculeRenderModeOptions.forEachIndexed { index, (icon, label, mode) ->
+                        SegmentedButton(
+                            shape = SegmentedButtonDefaults.itemShape(
+                                index = index,
+                                count = moleculeRenderModeOptions.size
+                            ),
+                            onClick = { moleculeRenderMode = mode },
+                            selected = moleculeRenderMode == mode,
+                            label = {
+                                IconWithTooltip(
+                                    icon = vectorResource(icon),
+                                    text = label,
+                                )
+                            }
+                        )
+                    }
+                }
+
+                // --- RESET CAMERA BUTTON ---
+                FilledTonalIconButton(
+                    modifier = Modifier.padding(16.dp).align(Alignment.BottomStart),
+                    onClick = {
+                        cameraState.eye = CAMERA_INITIAL_EYE
+                        cameraState.target = CAMERA_INITIAL_TARGET
+                        cameraState.up = CAMERA_INITIAL_UP
+                    }
+                ) {
+                    IconWithTooltip(
+                        icon = vectorResource(Res.drawable.reset_camera),
+                        text = "Reset Camera",
+                    )
+                }
+            } else Molecule3DViewerErrorNotice(
+                errorText = error.toErrorText(),
+                modifier = Modifier.align(Alignment.Center)
             )
         }
-    } else Molecule3dViewerErrorNotice(
-        error = error,
-        modifier = Modifier.align(Alignment.Center)
-    )
+    }
 }
+
 
 @Composable
 private fun FilamentSceneScope.CylinderBond(
@@ -496,8 +535,7 @@ private fun rememberSolidColorInstance(
 }
 
 @Composable
-private fun Molecule3dViewerErrorNotice(modifier: Modifier = Modifier, error: ChemistryError) {
-    val errorText = error.toErrorText()
+private fun Molecule3DViewerErrorNotice(modifier: Modifier = Modifier, errorText: ErrorText) {
     Column(
         modifier = modifier.padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
