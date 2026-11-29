@@ -204,43 +204,20 @@ class MoleculePaneViewModel(
 
     private fun exportImage(imageBitmap: ImageBitmap, format: ImageExportFormat) {
         viewModelScope.launch(Dispatchers.Default) {
-            // --- ENCODE BITMAP ---
-            val encodeFormat = when (format) {
-                ImageExportFormat.PNG -> ImageFormat.PNG
-                ImageExportFormat.JPG -> ImageFormat.JPEG
-            }
-            val bytes = try {
-                imageBitmap.encodeToByteArray(format = encodeFormat)
-            } catch (e: Exception) {
-                _events.send(MoleculePaneEvent.ExportError(DataError.ExportFailed(e.stackTraceToString())))
-                return@launch
-            }
+            try {
+                // --- ENCODE BITMAP ---
+                val encodeFormat = when (format) {
+                    ImageExportFormat.PNG -> ImageFormat.PNG
+                    ImageExportFormat.JPG -> ImageFormat.JPEG
+                }
+                val bytes = imageBitmap.encodeToByteArray(format = encodeFormat)
 
-            /// --- WRITE FILE ---
-            val prefix = _state.value.properties?.let { it.iupacName ?: it.formula } ?: "molecule"
-            val suffix = Uuid.random().toString().take(4)
-            val fileName = "${prefix}_$suffix"
-            val extension = format.name.lowercase()
-
-            val targetFile = FileKit.openFileSaver(
-                suggestedName = fileName,
-                defaultExtension = extension,
-            )
-
-            if (targetFile != null) {
-                targetFile.write(bytes)
-                _events.send(MoleculePaneEvent.ExportSuccess(targetFile))
-            }
-        }
-    }
-
-    private fun exportChemicalFile(molecule: Molecule, format: ChemicalExportFormat) {
-        viewModelScope.launch {
-            // --- CONVERT TO SPECIFIED FORMAT ---
-            cheminformaticsDataSource.convertMolecule(molecule, format).onSuccess { content ->
                 /// --- WRITE FILE ---
                 val prefix =
-                    _state.value.properties?.let { it.iupacName ?: it.formula } ?: "molecule"
+                    _state.value.properties?.let {
+                        it.synonym ?: it.iupacName?.take(220) ?: it.formula
+                    }
+                        ?: "molecule"
                 val suffix = Uuid.random().toString().take(4)
                 val fileName = "${prefix}_$suffix"
                 val extension = format.name.lowercase()
@@ -251,8 +228,43 @@ class MoleculePaneViewModel(
                 )
 
                 if (targetFile != null) {
-                    targetFile.writeString(content)
+                    targetFile.write(bytes)
                     _events.send(MoleculePaneEvent.ExportSuccess(targetFile))
+                }
+            } catch (e: Exception) {
+                _events.send(MoleculePaneEvent.ExportError(DataError.ExportFailed(e.stackTraceToString())))
+                return@launch
+            }
+        }
+    }
+
+    private fun exportChemicalFile(molecule: Molecule, format: ChemicalExportFormat) {
+        viewModelScope.launch {
+            // --- CONVERT TO SPECIFIED FORMAT ---
+            cheminformaticsDataSource.convertMolecule(molecule, format).onSuccess { content ->
+                try {
+                    /// --- WRITE FILE ---
+                    val prefix =
+                        _state.value.properties?.let {
+                            it.synonym ?: it.iupacName?.take(220) ?: it.formula
+                        }
+                            ?: "molecule"
+                    val suffix = Uuid.random().toString().take(4)
+                    val fileName = "${prefix}_$suffix"
+                    val extension = format.name.lowercase()
+
+                    val targetFile = FileKit.openFileSaver(
+                        suggestedName = fileName,
+                        defaultExtension = extension,
+                    )
+
+                    if (targetFile != null) {
+                        targetFile.writeString(content)
+                        _events.send(MoleculePaneEvent.ExportSuccess(targetFile))
+                    }
+                } catch (e: Exception) {
+                    _events.send(MoleculePaneEvent.ExportError(DataError.ExportFailed(e.stackTraceToString())))
+                    return@launch
                 }
             }.onError { error ->
                 _events.send(MoleculePaneEvent.ExportError(error))
