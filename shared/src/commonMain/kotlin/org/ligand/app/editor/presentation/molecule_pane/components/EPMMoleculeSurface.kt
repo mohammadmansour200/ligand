@@ -80,7 +80,7 @@ private fun createEpmLutTexture(engine: Engine, width: Int = 256): Texture {
 private fun rememberEPMSurfaceInstance(
     engine: Engine,
     materialBytes: ByteArray,
-    opacity: Float = 0.7f,
+    opacity: Float = .65f,
 ): MaterialInstance? {
     val template = rememberMaterial { materialBytes }
 
@@ -107,7 +107,7 @@ fun FilamentSceneScope.EPMMoleculeSurface(
 ) {
     val material = rememberEPMSurfaceInstance(engine, epmMaterialBytes)
 
-    if (meshData != null && isVisible) {
+    if (meshData != null) {
         Mesh(
             material = material,
             positions = meshData.positions,
@@ -116,6 +116,7 @@ fun FilamentSceneScope.EPMMoleculeSurface(
             indices = meshData.indices,
             castShadows = false,
             receiveShadows = false,
+            visible = isVisible
         )
     }
 }
