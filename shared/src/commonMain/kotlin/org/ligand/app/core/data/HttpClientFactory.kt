@@ -3,6 +3,7 @@ package org.ligand.app.core.data
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.cache.HttpCache
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.plugins.logging.LogLevel
@@ -35,6 +36,7 @@ object HttpClientFactory {
                 }
                 level = LogLevel.ALL
             }
+            install(HttpCache)
             defaultRequest {
                 contentType(ContentType.Application.Json)
             }
