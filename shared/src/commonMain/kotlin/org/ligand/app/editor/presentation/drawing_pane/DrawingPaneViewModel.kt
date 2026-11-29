@@ -38,6 +38,7 @@ import org.ligand.app.editor.domain.Tool
 import org.ligand.app.editor.presentation.utils.ArrowDragSession
 import org.ligand.app.editor.presentation.utils.BondDragSession
 import org.ligand.app.editor.presentation.utils.ChainDragSession
+import org.ligand.app.editor.presentation.utils.TemplateDragSession
 import org.ligand.app.editor.presentation.utils.UndoRedoStack
 import org.ligand.app.editor.presentation.utils.centerPosition
 import org.ligand.app.editor.presentation.utils.getAtomLabelLayout
@@ -52,6 +53,7 @@ import kotlin.io.path.absolutePathString
 import kotlin.io.path.createTempFile
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.writeText
+import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.pow
@@ -308,10 +310,11 @@ class DrawingPaneViewModel(
     private var bondDragSession: BondDragSession? = null
     private var chainDragSession: ChainDragSession? = null
     private var arrowDragSession: ArrowDragSession? = null
+    private var templateDragSession: TemplateDragSession? = null
     private var dragMoveSequence = 0L
 
     private fun handleDragStart(x: Float, y: Float) {
-        when (_state.value.selectedTool) {
+        when (val selectedTool = _state.value.selectedTool) {
             is Tool.SingleBond, is Tool.WedgeBond, is Tool.HashedWedgeBond,
             is Tool.DoubleBond, is Tool.TripleBond, is Tool.HydrogenBond, is Tool.Element ->
                 handleBondDragStart(x, y)
@@ -333,6 +336,9 @@ class DrawingPaneViewModel(
             )
 
             is Tool.Erase -> handleDragErase(x, y)
+
+            is Tool.Template -> handleTemplateDragStart(x, y, selectedTool.smiles)
+
             else -> {}
         }
     }
@@ -351,17 +357,81 @@ class DrawingPaneViewModel(
             )
 
             is Tool.Erase -> handleDragErase(x, y)
+
+            is Tool.Template -> handleTemplateDrag(x, y)
+
             else -> {}
         }
     }
 
     private fun handleDragEnd() {
-        if (bondDragSession != null || chainDragSession != null || arrowDragSession != null) {
+        if (history.current != _state.value.document) {
             commitEdit(_state.value.document)
         }
+
         bondDragSession = null
         chainDragSession = null
         arrowDragSession = null
+        templateDragSession = null
+    }
+
+    private fun handleTemplateDragStart(x: Float, y: Float, smiles: String) {
+        viewModelScope.launch {
+            val (xAngstrom, yAngstrom) = Offset(x, y).toPositionAngstrom()
+            val newMolecule = cheminformaticsDataSource.createMoleculeFromSmiles(
+                smiles,
+                xAngstrom,
+                yAngstrom,
+            )
+
+            val molecules = _state.value.document.molecules.toMutableList()
+            molecules.add(newMolecule)
+
+            _state.update { it.copy(document = _state.value.document.copy(molecules = molecules)) }
+
+            templateDragSession = TemplateDragSession(
+                baselineDocument = _state.value.document,
+                moleculeIdx = molecules.lastIndex,
+                startX = x,
+                startY = y,
+            )
+        }
+    }
+
+    private fun handleTemplateDrag(x: Float, y: Float) {
+        val session = templateDragSession ?: return
+
+        val dx = x - session.startX
+        val dy = y - session.startY
+        val rawAngle = atan2(dy.toDouble(), dx.toDouble()) + PI / 2
+        val angle = snapAngle(rawAngle)
+
+        val cosAngle = cos(angle).toFloat()
+        val sinAngle = sin(angle).toFloat()
+
+        val baselineMolecule = session.baselineDocument.molecules[session.moleculeIdx]
+
+        val newAtoms = baselineMolecule.atoms.map { atom ->
+            val atomOffsetPx = atom.offsetPx()
+            val relX = atomOffsetPx.x - session.startX
+            val relY = atomOffsetPx.y - session.startY
+
+            val rotX = relX * cosAngle - relY * sinAngle
+            val rotY = relX * sinAngle + relY * cosAngle
+
+            val rotatedPx = Offset(
+                x = session.startX + rotX,
+                y = session.startY + rotY
+            )
+            val (xAngstrom, yAngstrom) = rotatedPx.toPositionAngstrom()
+            atom.copy(x = xAngstrom, y = yAngstrom)
+        }
+
+        val newMolecule = baselineMolecule.copy(atoms = newAtoms)
+        val newDocument =
+            replaceMolecule(session.baselineDocument, session.moleculeIdx, newMolecule)
+
+        _state.update { it.copy(document = newDocument) }
     }
 
     private fun handleArrowDragStart(x: Float, y: Float, arrowType: ReactionArrowType) {

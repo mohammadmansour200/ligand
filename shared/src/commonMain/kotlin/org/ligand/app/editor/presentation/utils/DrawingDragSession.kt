@@ -37,3 +37,10 @@ data class ArrowDragSession(
     var lastY: Float? = null,
     var lastCurveBow: Float? = null
 )
+
+data class TemplateDragSession(
+    val baselineDocument: DrawingDocument,
+    val moleculeIdx: Int,
+    val startX: Float,
+    val startY: Float,
+)
