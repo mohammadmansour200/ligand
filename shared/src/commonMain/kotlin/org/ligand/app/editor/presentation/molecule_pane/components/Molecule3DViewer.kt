@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
@@ -603,7 +604,7 @@ private fun Modifier.freeOrbitGestures(
                     PointerEventType.Move -> {
                         if (changes.size == 1) {
                             val change = changes.first()
-                            if (change.pressed) {
+                            if (change.type == PointerType.Mouse && change.pressed) {
                                 val panDelta = change.position - change.previousPosition
                                 if (panDelta != Offset.Zero) {
                                     val isPanTriggered =
@@ -669,15 +670,20 @@ private fun Modifier.freeOrbitGestures(
         }
     }
     // --- TOUCH GESTURES ---
-    .pointerInput(camera, zoomSpeed, orbitSpeed, panSpeed, enablePanning) {
+    .pointerInput(camera) {
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false)
             val touchSlop = viewConfiguration.touchSlop
 
-            var twoFingerMode = TwoFingerMode.UNDECIDED
             var accZoom = 1f
             var accPan = Offset.Zero
+            var accOrbit = Offset.Zero
+
             var maxPointers = 1
+
+            var orbitActive = false
+            var gestureClaimed = false
+            var twoFingerMode = TwoFingerMode.UNDECIDED
 
             do {
                 val event = awaitPointerEvent()
@@ -693,6 +699,9 @@ private fun Modifier.freeOrbitGestures(
 
                 // --- TOUCH PAN & ZOOM ---
                 if (pointerCount == 2) {
+                    orbitActive = false
+                    accOrbit = Offset.Zero
+
                     when (twoFingerMode) {
                         TwoFingerMode.UNDECIDED -> {
                             accZoom *= zoom
@@ -703,6 +712,7 @@ private fun Modifier.freeOrbitGestures(
                             if (maxOf(zoomMotion, panMotion) > touchSlop) {
                                 twoFingerMode =
                                     if (zoomMotion > panMotion) TwoFingerMode.ZOOM else TwoFingerMode.PAN
+                                gestureClaimed = true
                             }
                         }
 
@@ -740,25 +750,36 @@ private fun Modifier.freeOrbitGestures(
                     accPan = Offset.Zero
 
                     if (pointerCount == 1 && maxPointers == 1) {
-                        if (pan.x != 0f) {
-                            offset = Rotation.axisAngle(camera.up, -pan.x * orbitSpeed) * offset
-                        }
-                        if (pan.y != 0f) {
-                            val right = cross(camera.up.toFloat3(), offset.toFloat3())
-                            val rightLength = length(right)
-                            val pitch = Rotation.axisAngle(
-                                (right / rightLength).toDirection(),
-                                -pan.y * orbitSpeed
-                            )
-                            offset = pitch * offset
-                            camera.up = (pitch * camera.up).normalized()
+                        if (!orbitActive) {
+                            accOrbit += pan
+                            if (accOrbit.getDistance() > touchSlop) {
+                                orbitActive = true
+                                gestureClaimed = true
+                            }
+                        } else {
+                            if (pan.x != 0f) {
+                                offset = Rotation.axisAngle(camera.up, -pan.x * orbitSpeed) * offset
+                            }
+                            if (pan.y != 0f) {
+                                val right = cross(camera.up.toFloat3(), offset.toFloat3())
+                                val rightLength = length(right)
+                                if (rightLength > 1e-4f) {
+                                    val pitch = Rotation.axisAngle(
+                                        (right / rightLength).toDirection(),
+                                        -pan.y * orbitSpeed
+                                    )
+                                    offset = pitch * offset
+                                    camera.up = (pitch * camera.up).normalized()
+                                }
+                            }
                         }
                     }
                 }
 
-                camera.eye = camera.target + offset.normalized() * currentDistance
-
-                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                if (gestureClaimed) {
+                    camera.eye = camera.target + offset.normalized() * currentDistance
+                    event.changes.forEach { if (it.positionChanged()) it.consume() }
+                }
             } while (event.changes.any { it.pressed })
         }
     }
