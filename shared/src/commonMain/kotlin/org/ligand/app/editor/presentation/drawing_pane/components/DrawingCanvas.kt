@@ -864,7 +864,7 @@ private fun DrawScope.drawWedgeBond(
     val py = ux
 
     val tipHalf = strokeWidth * 0.3f
-    val baseHalf = strokeWidth * 2f
+    val baseHalf = strokeWidth * 2.5f
     val radius = strokeWidth * 0.35f
 
     val s = Offset(start.x + ux * radius, start.y + uy * radius)
@@ -912,7 +912,7 @@ private fun DrawScope.drawDashBond(
     val capRadius = dashStroke / 2f
 
     val minHalf = strokeWidth * 0.3f
-    val maxHalf = strokeWidth * 2f
+    val maxHalf = strokeWidth * 2.5f
 
     val spacing = strokeWidth * 2.4f
     val usable = length - 2f * capRadius
