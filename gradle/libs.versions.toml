@@ -1,7 +1,7 @@
 [versions]
 app-name = "Ligand"
-app-version-name = "1.2.1"
-app-version-code = "5"
+app-version-name = "2.0.0"
+app-version-code = "6"
 app-vendor = "Mohammad Abd Al-Tawab"
 app-description = "Open-source application for sketching, 3D visualizing, and analyzing organic chemistry structure."
 agp = "9.1.1"
