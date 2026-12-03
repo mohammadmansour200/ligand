@@ -1,39 +1,21 @@
 package org.ligand.app.editor.presentation.molecule_pane.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,77 +29,26 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import ligand.shared.generated.resources.Res
-import ligand.shared.generated.resources.close
 import ligand.shared.generated.resources.error
-import ligand.shared.generated.resources.info
 import org.jetbrains.compose.resources.vectorResource
 import org.ligand.app.core.domain.NetworkError
-import org.ligand.app.core.presentation.IconWithTooltip
 import org.ligand.app.core.utils.truncateTo
 import org.ligand.app.editor.presentation.drawing_pane.modifier.fadingEdges
 import org.ligand.app.editor.presentation.molecule_pane.MoleculePaneState
 import org.ligand.app.editor.presentation.molecule_pane.modifier.shimmer
 
-
 @Composable
-fun BoxScope.MoleculePropertiesCard(
+fun MoleculeAnalysisCardContent(
     state: MoleculePaneState,
 ) {
-    var propertiesExpanded by remember { mutableStateOf(true) }
+    when {
+        state.propertiesError != null -> CompactErrorNotice(
+            modifier = Modifier.padding(
+                16.dp
+            )
+        )
 
-    AnimatedVisibility(
-        visible = !propertiesExpanded,
-        modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-        enter = fadeIn() + scaleIn(),
-        exit = fadeOut() + scaleOut()
-    ) {
-        FilledTonalIconButton(onClick = { propertiesExpanded = true }) {
-            IconWithTooltip(icon = vectorResource(Res.drawable.info), text = "Show molecule info")
-        }
-    }
-
-    AnimatedVisibility(
-        visible = propertiesExpanded,
-        modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-        enter = slideInVertically { it / 2 } + fadeIn(),
-        exit = slideOutVertically { it / 2 } + fadeOut()
-    ) {
-        ElevatedCard(
-            modifier = Modifier
-                .widthIn(max = 320.dp)
-                .heightIn(max = 380.dp),
-            shape = RoundedCornerShape(16.dp),
-            elevation = CardDefaults.elevatedCardElevation(defaultElevation = 6.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 4.dp),
-            ) {
-                IconButton(
-                    modifier = Modifier.align(Alignment.BottomEnd),
-                    onClick = { propertiesExpanded = false }) {
-                    IconWithTooltip(
-                        icon = vectorResource(Res.drawable.close),
-                        text = "Hide molecule info",
-                        iconModifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-            Column {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                when {
-                    state.propertiesError != null -> CompactErrorNotice(
-                        modifier = Modifier.padding(
-                            16.dp
-                        )
-                    )
-                    
-                    else -> MoleculePropertiesTable(state)
-                }
-            }
-        }
+        else -> MoleculePropertiesTable(state)
     }
 }
 

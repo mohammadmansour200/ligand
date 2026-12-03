@@ -306,4 +306,15 @@ interface CheminformaticsDataSource {
         molecule: Molecule,
         format: ChemicalExportFormat
     ): Result<String, DataError>
+
+    /**
+     * Converts 3D molecule to the specified chemical format.
+     * @param molecule The target [Molecule].
+     * @param bondIdx The target bond to be rotated.
+     * @return [BondRotation] Initial rotation settings on success, or a [ChemistryError] when bond isn't rotatable.
+     */
+    suspend fun startBondRotation(
+        molecule: Molecule,
+        bondIdx: Long,
+    ): Result<BondRotation, ChemistryError>
 }

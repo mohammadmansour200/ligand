@@ -80,15 +80,12 @@ import ligand.shared.generated.resources.reset_camera
 import ligand.shared.generated.resources.save
 import ligand.shared.generated.resources.van_der_waals
 import org.jetbrains.compose.resources.vectorResource
-import org.ligand.app.core.domain.ChemistryError
 import org.ligand.app.core.presentation.ErrorText
 import org.ligand.app.core.presentation.IconWithTooltip
 import org.ligand.app.core.presentation.toErrorText
 import org.ligand.app.editor.domain.Bond
 import org.ligand.app.editor.domain.ChemicalExportFormat
-import org.ligand.app.editor.domain.EPMMeshData
 import org.ligand.app.editor.domain.ImageExportFormat
-import org.ligand.app.editor.domain.Molecule
 import org.ligand.app.editor.domain.MoleculePaneConstants.ATOM_VAN_DER_WAALS_RADII_MAP
 import org.ligand.app.editor.domain.MoleculePaneConstants.BALL_STICK_RADII_SCALE
 import org.ligand.app.editor.domain.MoleculePaneConstants.CPK_ATOM_COLOR_MAP
@@ -96,6 +93,8 @@ import org.ligand.app.editor.domain.MoleculePaneConstants.FALLBACK_ATOM_COLOR
 import org.ligand.app.editor.domain.MoleculePaneConstants.FALLBACK_ATOM_VAN_DER_WAALS_RADII
 import org.ligand.app.editor.presentation.molecule_pane.FilamentResources
 import org.ligand.app.editor.presentation.molecule_pane.MoleculePaneAction
+import org.ligand.app.editor.presentation.molecule_pane.MoleculePaneState
+import org.ligand.app.editor.presentation.molecule_pane.MoleculeRenderMode
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -103,12 +102,6 @@ import kotlin.math.pow
 import kotlin.math.sqrt
 
 const val MAX_COLOR_VALUE = 255f
-
-enum class MoleculeRenderMode {
-    BALL_AND_STICK,
-    SPACE_FILLING,
-    ELECTRON_DISTRIBUTION
-}
 
 val moleculeRenderModeOptions = listOf(
     Triple(
@@ -135,10 +128,7 @@ val CAMERA_INITIAL_UP = Direction(0f, 1f, 0f)
 @Composable
 fun BoxScope.Molecule3DViewer(
     filamentResources: FilamentResources,
-    conformer: Molecule?,
-    isConformerLoading: Boolean,
-    epmMeshData: EPMMeshData?,
-    error: ChemistryError?,
+    state: MoleculePaneState,
     onAction: (MoleculePaneAction) -> Unit
 ) {
     when (filamentResources) {
@@ -165,7 +155,6 @@ fun BoxScope.Molecule3DViewer(
             val epmMaterialBytes = filamentResources.epmMaterialBytes
             val solidColorMaterialBytes = filamentResources.solidColorMaterialBytes
 
-            var moleculeRenderMode by remember { mutableStateOf(MoleculeRenderMode.BALL_AND_STICK) }
             var exportMenuExpanded by remember { mutableStateOf(false) }
 
             val cameraState = rememberCameraState(
@@ -194,13 +183,15 @@ fun BoxScope.Molecule3DViewer(
                 val template = rememberMaterial { solidColorMaterialBytes }
 
                 // --- ATOM SPHERES ---
-                conformer?.atoms?.forEach { atom ->
+                state.conformer?.atoms?.forEachIndexed { i, atom ->
                     // Reference: https://en.wikipedia.org/wiki/CPK_coloring
                     val atomColor =
                         CPK_ATOM_COLOR_MAP.getOrDefault(atom.symbol, FALLBACK_ATOM_COLOR)
                     val red = atomColor.first / MAX_COLOR_VALUE
                     val green = atomColor.second / MAX_COLOR_VALUE
                     val blue = atomColor.third / MAX_COLOR_VALUE
+
+                    val isHighlighted = state.bondRotation?.selectedRotatingAtomIdx?.toInt() == i
 
                     val spaceFillingRadii =
                         ATOM_VAN_DER_WAALS_RADII_MAP.getOrDefault(
@@ -215,10 +206,11 @@ fun BoxScope.Molecule3DViewer(
                             color = LinearColor(red, green, blue),
                             metallic = .2f,
                             roughness = .55f,
-                            reflectance = .5f
+                            reflectance = .5f,
+                            isHighlighted = isHighlighted
                         ),
                         position = Position(atom.x.toFloat(), atom.y.toFloat(), atom.z.toFloat()),
-                        radius = if (moleculeRenderMode == MoleculeRenderMode.SPACE_FILLING) spaceFillingRadii else ballAndStickRadii
+                        radius = if (state.renderMode == MoleculeRenderMode.SPACE_FILLING) spaceFillingRadii else ballAndStickRadii
                     )
                 }
 
@@ -231,6 +223,15 @@ fun BoxScope.Molecule3DViewer(
                         roughness = .6f,
                         reflectance = 0f,
                     )
+                val highlightedBondMaterial =
+                    rememberSolidColorInstance(
+                        template = template,
+                        color = LinearColor(.70f, .80f, 1f),
+                        metallic = 1f,
+                        roughness = .6f,
+                        reflectance = 0f,
+                        isHighlighted = true
+                    )
                 val hydrogenBondMaterial =
                     rememberSolidColorInstance(
                         template = template,
@@ -240,15 +241,17 @@ fun BoxScope.Molecule3DViewer(
                         reflectance = 0f,
                         isDashed = true
                     )
-                if (moleculeRenderMode != MoleculeRenderMode.SPACE_FILLING) {
-                    conformer?.bonds?.forEach { bond ->
-                        if (bond is Bond.Ionic) return@forEach
+                if (state.renderMode != MoleculeRenderMode.SPACE_FILLING) {
+                    state.conformer?.bonds?.forEachIndexed { i, bond ->
+                        if (bond is Bond.Ionic) return@forEachIndexed
 
-                        val beginAtom = conformer.atoms[bond.beginAtomIndex.toInt()]
+                        val bondIdx = i.toLong()
+
+                        val beginAtom = state.conformer.atoms[bond.beginAtomIndex.toInt()]
                         val beginAtomXPos = beginAtom.x.toFloat()
                         val beginAtomYPos = beginAtom.y.toFloat()
                         val beginAtomZPos = beginAtom.z.toFloat()
-                        val endAtom = conformer.atoms[bond.endAtomIndex.toInt()]
+                        val endAtom = state.conformer.atoms[bond.endAtomIndex.toInt()]
                         val endAtomXPos = endAtom.x.toFloat()
                         val endAtomYPos = endAtom.y.toFloat()
                         val endAtomZPos = endAtom.z.toFloat()
@@ -295,7 +298,16 @@ fun BoxScope.Molecule3DViewer(
                         when (bond) {
                             is Bond.Single ->
                                 CylinderBond(
-                                    bondMaterial, position, height, rotationAxis, rotationAngle
+                                    if (state.bondRotation?.bondIdx?.toInt() == i) highlightedBondMaterial else bondMaterial,
+                                    position,
+                                    height,
+                                    rotationAxis,
+                                    rotationAngle,
+                                    onTap = {
+                                        onAction(
+                                            MoleculePaneAction.OnTapBond(bondIdx = bondIdx)
+                                        )
+                                    }
                                 )
 
                             is Bond.Double -> {
@@ -307,14 +319,24 @@ fun BoxScope.Molecule3DViewer(
                                     position.plus(offset),
                                     height,
                                     rotationAxis,
-                                    rotationAngle
+                                    rotationAngle,
+                                    onTap = {
+                                        onAction(
+                                            MoleculePaneAction.OnTapBond(bondIdx = bondIdx)
+                                        )
+                                    }
                                 )
                                 CylinderBond(
                                     bondMaterial,
                                     position.minus(offset),
                                     height,
                                     rotationAxis,
-                                    rotationAngle
+                                    rotationAngle,
+                                    onTap = {
+                                        onAction(
+                                            MoleculePaneAction.OnTapBond(bondIdx = bondIdx)
+                                        )
+                                    }
                                 )
                             }
 
@@ -327,26 +349,50 @@ fun BoxScope.Molecule3DViewer(
                                     position.plus(offset),
                                     height,
                                     rotationAxis,
-                                    rotationAngle
+                                    rotationAngle,
+                                    onTap = {
+                                        onAction(
+                                            MoleculePaneAction.OnTapBond(bondIdx = bondIdx)
+                                        )
+                                    }
                                 )
                                 CylinderBond(
                                     bondMaterial,
                                     position,
                                     height,
                                     rotationAxis,
-                                    rotationAngle
+                                    rotationAngle,
+                                    onTap = {
+                                        onAction(
+                                            MoleculePaneAction.OnTapBond(bondIdx = bondIdx)
+                                        )
+                                    }
                                 )
                                 CylinderBond(
                                     bondMaterial,
                                     position.minus(offset),
                                     height,
                                     rotationAxis,
-                                    rotationAngle
+                                    rotationAngle,
+                                    onTap = {
+                                        onAction(
+                                            MoleculePaneAction.OnTapBond(bondIdx = bondIdx)
+                                        )
+                                    }
                                 )
                             }
 
                             is Bond.Hydrogen -> CylinderBond(
-                                hydrogenBondMaterial, position, height, rotationAxis, rotationAngle
+                                hydrogenBondMaterial,
+                                position,
+                                height,
+                                rotationAxis,
+                                rotationAngle,
+                                onTap = {
+                                    onAction(
+                                        MoleculePaneAction.OnTapBond(bondIdx = bondIdx)
+                                    )
+                                }
                             )
                         }
                     }
@@ -354,23 +400,23 @@ fun BoxScope.Molecule3DViewer(
 
                 // --- EPM SURFACE ---
                 val isEPMSurfaceVisible =
-                    moleculeRenderMode == MoleculeRenderMode.ELECTRON_DISTRIBUTION
+                    state.renderMode == MoleculeRenderMode.ELECTRON_DISTRIBUTION
                 EPMMoleculeSurface(
                     engine = engine,
-                    meshData = epmMeshData,
+                    meshData = state.epmMeshData,
                     epmMaterialBytes = epmMaterialBytes,
                     isVisible = isEPMSurfaceVisible
                 )
             }
 
             // --- CONFORMER GENERATION PROGRESS INDICATOR ---
-            if (isConformerLoading) CircularProgressIndicator(
+            if (state.isConformerLoading) CircularProgressIndicator(
                 modifier = Modifier.size(24.dp).align(
                     Alignment.Center
                 )
             )
 
-            if (error == null) {
+            if (state.conformerError == null) {
                 // --- FILAMENT VIEW ---
                 FilamentView(
                     modifier = Modifier.fillMaxSize().freeOrbitGestures(cameraState),
@@ -400,7 +446,7 @@ fun BoxScope.Molecule3DViewer(
                     }
 
                     // --- EXPORT DROPDOWN MENU ---
-                    if (conformer != null) {
+                    if (state.conformer != null) {
                         DropdownMenu(
                             expanded = exportMenuExpanded,
                             onDismissRequest = { exportMenuExpanded = false },
@@ -438,7 +484,7 @@ fun BoxScope.Molecule3DViewer(
 
                                         onAction(
                                             MoleculePaneAction.OnExportChemicalFile(
-                                                molecule = conformer,
+                                                molecule = state.conformer,
                                                 format = format
                                             )
                                         )
@@ -459,8 +505,8 @@ fun BoxScope.Molecule3DViewer(
                                 index = index,
                                 count = moleculeRenderModeOptions.size
                             ),
-                            onClick = { moleculeRenderMode = mode },
-                            selected = moleculeRenderMode == mode,
+                            onClick = { onAction(MoleculePaneAction.OnSelectRenderMode(mode)) },
+                            selected = state.renderMode == mode,
                             label = {
                                 IconWithTooltip(
                                     icon = vectorResource(icon),
@@ -486,7 +532,7 @@ fun BoxScope.Molecule3DViewer(
                     )
                 }
             } else Molecule3DViewerErrorNotice(
-                errorText = error.toErrorText(),
+                errorText = state.conformerError.toErrorText(),
                 modifier = Modifier.align(Alignment.Center)
             )
         }
@@ -500,7 +546,8 @@ private fun FilamentSceneScope.CylinderBond(
     position: Position,
     height: Float,
     rotationAxis: Float3,
-    rotationAngle: Float
+    rotationAngle: Float,
+    onTap: () -> Unit = {},
 ) {
     Cylinder(
         material = material,
@@ -508,7 +555,8 @@ private fun FilamentSceneScope.CylinderBond(
         height = height,
         radius = 0.1f,
         pivot = Position(0f, -height.div(2), 0f),
-        rotation = Rotation(Quaternion.fromAxisAngle(rotationAxis, rotationAngle))
+        rotation = Rotation(Quaternion.fromAxisAngle(rotationAxis, rotationAngle)),
+        onTap = { onTap() }
     )
 }
 
@@ -519,15 +567,18 @@ private fun rememberSolidColorInstance(
     metallic: Float = 0f,
     roughness: Float = 0.5f,
     reflectance: Float = 0.5f,
-    isDashed: Boolean = false
+    isDashed: Boolean = false,
+    isHighlighted: Boolean = false
 ): MaterialInstance? {
 
     return rememberMaterialInstance(
-        template, color
+        template, color, isHighlighted
     ) {
         setParameter("baseColor", color)
         if (isDashed)
             setParameter("dashed", 1.0f)
+
+        if (isHighlighted) setParameter("highlight", 1.0f) else setParameter("highlight", 0f)
 
         setParameter("metallic", metallic)
         setParameter("roughness", roughness)

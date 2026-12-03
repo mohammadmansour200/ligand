@@ -54,6 +54,16 @@ sealed interface Bond {
     ) : Bond
 }
 
+data class BondRotation(
+    val bondIdx: Long,
+    val beginAtomNeighborIdx: Long,
+    var endAtomNeighborIdx: Long,
+    val selectedRotatingAtomIdx: Long,
+    val angleDegrees: Double,
+    val rotatingAtomIndices: IntArray,
+    val isDragging: Boolean
+)
+
 data class Molecule(
     val atoms: List<Atom>,
     val bonds: List<Bond>

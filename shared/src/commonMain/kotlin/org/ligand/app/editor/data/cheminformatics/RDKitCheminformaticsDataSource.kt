@@ -23,6 +23,7 @@ import org.ligand.app.core.domain.DataError
 import org.ligand.app.core.domain.Result
 import org.ligand.app.editor.data.mappers.toMolecule
 import org.ligand.app.editor.data.mappers.toRWMol
+import org.ligand.app.editor.domain.BondRotation
 import org.ligand.app.editor.domain.ChemicalExportFormat
 import org.ligand.app.editor.domain.CheminformaticsDataSource
 import org.ligand.app.editor.domain.DrawingPaneConstants.BOND_LENGTH
@@ -30,6 +31,7 @@ import org.ligand.app.editor.domain.DrawingPaneConstants.MAX_FORMAL_CHARGE
 import org.ligand.app.editor.domain.DrawingPaneConstants.MIN_FORMAL_CHARGE
 import org.ligand.app.editor.domain.Molecule
 import org.ligand.app.editor.domain.MoleculeProperties
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -960,5 +962,172 @@ class RDKitCheminformaticsDataSource : CheminformaticsDataSource {
             // --- CLEANUP ---
             mol.delete()
         }
+    }
+
+    override suspend fun startBondRotation(
+        molecule: Molecule,
+        bondIdx: Long,
+    ): Result<BondRotation, ChemistryError> = withContext(Dispatchers.Default) {
+        val mol = molecule.toRWMol(sanitize = true)
+        try {
+            val bond = mol.getBondWithIdx(bondIdx)
+            val beginAtom = bond.beginAtom
+            val endAtom = bond.endAtom
+
+            // --- PREVENT NON-ROTATABLE BONDS ---
+            // Non-single bonds
+            if (bond.bondType != BondType.SINGLE) {
+                return@withContext Result.Error(ChemistryError.NonSingleBondNotRotatable)
+            }
+
+            // Ring bonds
+            if (mol.ringInfo.numBondRings(bond.idx) > 0L) {
+                return@withContext Result.Error(ChemistryError.RingBondNotRotatable)
+            }
+
+            // Terminal bonds (C-H, C-F, etc.) where rotating moves nothing
+            if (beginAtom.degree <= 1L || endAtom.degree <= 1L) {
+                return@withContext Result.Error(ChemistryError.TerminalBondNotRotatable)
+            }
+
+            // Amide C-N bonds (C(=O)-N, C(=S)-N) locked by resonance
+            val carbonIdx: Long? = when {
+                beginAtom.atomicNum == 6 && endAtom.atomicNum == 7 -> beginAtom.idx
+                beginAtom.atomicNum == 7 && endAtom.atomicNum == 6 -> endAtom.idx
+                else -> null
+            }
+            if (carbonIdx != null) {
+                for (i in 0 until mol.numBonds) {
+                    val b = mol.getBondWithIdx(i)
+                    if (b.bondType != BondType.DOUBLE) continue
+
+                    val a1 = b.beginAtom
+                    val a2 = b.endAtom
+                    val other = when (carbonIdx) {
+                        a1.idx -> a2
+                        a2.idx -> a1
+                        else -> continue
+                    }
+                    if (other.atomicNum == 8 || other.atomicNum == 16) {
+                        return@withContext Result.Error(ChemistryError.AmideBondNotRotatable)
+                    }
+                }
+            }
+
+            // --- SET BOND ROTATION INITIAL VALUES --
+            val conformer = mol.conformer
+            val dihedralMatch = findNearestDihedralNeighbors(
+                mol = mol,
+                conformer = conformer,
+                beginAtom = beginAtom,
+                endAtom = endAtom
+            ) ?: return@withContext Result.Error(ChemistryError.TerminalBondNotRotatable)
+
+            val rotatingAtomIndices = findRotatingAtomIndices(
+                mol = mol,
+                anchorIdx = endAtom.idx.toInt(),
+                pivotIdx = beginAtom.idx.toInt(),
+            )
+
+            val rotation = BondRotation(
+                bondIdx = bondIdx,
+                beginAtomNeighborIdx = dihedralMatch.beginAtomNeighborIdx,
+                endAtomNeighborIdx = dihedralMatch.endAtomNeighborIdx,
+                selectedRotatingAtomIdx = beginAtom.idx,
+                angleDegrees = dihedralMatch.angleDegrees,
+                rotatingAtomIndices = rotatingAtomIndices,
+                isDragging = false
+            )
+
+            Result.Success(rotation)
+        } finally {
+            mol.delete()
+        }
+    }
+
+    private data class DihedralMatch(
+        val beginAtomNeighborIdx: Long,
+        val endAtomNeighborIdx: Long,
+        val angleDegrees: Double,
+    )
+
+    private fun findNearestDihedralNeighbors(
+        mol: RWMol,
+        conformer: Conformer,
+        beginAtom: Atom,
+        endAtom: Atom,
+    ): DihedralMatch? {
+        val beginNeighbors = mol.getAtomNeighbors(beginAtom)
+        val endNeighbors = mol.getAtomNeighbors(endAtom)
+
+        val beginNeighbor =
+            if (beginNeighbors[0].idx == endAtom.idx) beginNeighbors[1] else beginNeighbors[0]
+
+        var bestMatch: DihedralMatch? = null
+        var bestAngle = Double.POSITIVE_INFINITY
+        for (j in 0 until endNeighbors.size().toInt()) {
+            val endNeighbor = endNeighbors[j]
+
+            if (endNeighbor.idx == beginAtom.idx) continue
+            val angle = abs(
+                RDKFuncs.getDihedralDeg(
+                    conformer,
+                    endNeighbor.idx,
+                    endAtom.idx,
+                    beginAtom.idx,
+                    beginNeighbor.idx,
+                )
+            )
+
+            if (angle < bestAngle) {
+                bestAngle = angle
+                bestMatch = DihedralMatch(
+                    beginAtomNeighborIdx = beginNeighbor.idx,
+                    endAtomNeighborIdx = endNeighbor.idx,
+                    angleDegrees = angle,
+                )
+            }
+        }
+
+        return bestMatch
+    }
+
+    private fun findRotatingAtomIndices(
+        mol: RWMol,
+        anchorIdx: Int,
+        pivotIdx: Int,
+    ): IntArray {
+        val numAtoms = mol.numAtoms.toInt()
+
+        val adjacency = Array(numAtoms) { mutableListOf<Int>() }
+        for (i in 0 until mol.numBonds) {
+            val b = mol.bonds[i.toInt()]
+
+            val u = b.beginAtomIdx.toInt()
+            val v = b.endAtomIdx.toInt()
+            adjacency[u].add(v)
+            adjacency[v].add(u)
+        }
+
+        val visited = BooleanArray(numAtoms)
+        val queue = ArrayDeque<Int>()
+        val result = ArrayList<Int>()
+
+        visited[anchorIdx] = true
+        visited[pivotIdx] = true
+        queue.add(pivotIdx)
+
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            for (neighbor in adjacency[current]) {
+                if (!visited[neighbor]) {
+                    visited[neighbor] = true
+                    queue.add(neighbor)
+                    result.add(neighbor)
+                }
+            }
+        }
+
+        return result.toIntArray()
     }
 }

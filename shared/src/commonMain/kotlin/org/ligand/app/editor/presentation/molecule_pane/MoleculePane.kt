@@ -25,6 +25,7 @@ import io.github.vinceglb.filekit.dialogs.openFileWithDefaultApplication
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
+import org.ligand.app.core.domain.ChemistryError
 import org.ligand.app.core.domain.DataError
 import org.ligand.app.core.presentation.utils.ObserveAsEvents
 import org.ligand.app.core.presentation.utils.toClipEntry
@@ -32,8 +33,8 @@ import org.ligand.app.editor.presentation.drawing_pane.DrawingPaneAction
 import org.ligand.app.editor.presentation.drawing_pane.DrawingPaneState
 import org.ligand.app.editor.presentation.drawing_pane.DrawingPaneViewModel
 import org.ligand.app.editor.presentation.molecule_pane.components.Molecule3DViewer
+import org.ligand.app.editor.presentation.molecule_pane.components.MoleculeCardContainer
 import org.ligand.app.editor.presentation.molecule_pane.components.MoleculePaneTopBar
-import org.ligand.app.editor.presentation.molecule_pane.components.MoleculePropertiesCard
 import org.ligand.app.editor.presentation.molecule_pane.components.NoMoleculeNotice
 
 @Composable
@@ -106,6 +107,29 @@ fun MoleculePane(
 
                 }
             }
+
+            is MoleculePaneEvent.RotateBondError -> {
+                val message = when (event.error) {
+                    ChemistryError.NonSingleBondNotRotatable ->
+                        "Only single bonds can be rotated."
+
+                    ChemistryError.RingBondNotRotatable ->
+                        "Ring bonds can't be rotated without breaking the ring structure."
+
+                    ChemistryError.TerminalBondNotRotatable ->
+                        "Rotating this bond changes nothing."
+
+                    ChemistryError.AmideBondNotRotatable ->
+                        "Amide bonds are rigid due to resonance and can't rotate freely."
+
+                    else ->
+                        "This bond can't be rotated."
+                }
+
+                scope.launch {
+                    snackbarHostState.showSnackbar(message = message)
+                }
+            }
         }
     }
 
@@ -144,13 +168,13 @@ fun MoleculePane(
                 } else {
                     Molecule3DViewer(
                         filamentResources = filamentResources,
-                        conformer = moleculePaneState.conformer,
-                        isConformerLoading = moleculePaneState.isConformerLoading,
-                        epmMeshData = moleculePaneState.epmMeshData,
-                        error = moleculePaneState.conformerError,
+                        state = moleculePaneState,
                         onAction = { moleculePaneOnAction(it) }
                     )
-                    MoleculePropertiesCard(moleculePaneState)
+                    MoleculeCardContainer(
+                        state = moleculePaneState,
+                        onAction = { moleculePaneOnAction(it) }
+                    )
                 }
             }
         }
