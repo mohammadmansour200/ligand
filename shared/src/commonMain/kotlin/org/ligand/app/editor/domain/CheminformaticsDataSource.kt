@@ -317,4 +317,11 @@ interface CheminformaticsDataSource {
         molecule: Molecule,
         bondIdx: Long,
     ): Result<BondRotation, ChemistryError>
+
+    /**
+     * Gets Molecule SMILES.
+     * @param molecule The target [Molecule].
+     * @return [String] SMILES
+     */
+    suspend fun getSmiles(molecule: Molecule): Result<String, ChemistryError>
 }

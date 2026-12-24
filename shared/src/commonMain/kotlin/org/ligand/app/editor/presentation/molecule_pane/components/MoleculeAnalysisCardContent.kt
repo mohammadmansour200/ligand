@@ -106,8 +106,8 @@ private fun MoleculePropertiesTable(state: MoleculePaneState) {
                 isLoading = state.isNamesLoading
             )
 
-            val synonym = state.properties.synonym ?: namesError
-            if (!synonym.equals(iupacName, ignoreCase = true)) {
+            val synonym = state.properties.synonym
+            if (synonym != null && !synonym.equals(iupacName, ignoreCase = true)) {
                 TableRow(
                     label = "Synonym",
                     value = synonym,

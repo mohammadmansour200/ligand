@@ -1130,4 +1130,16 @@ class RDKitCheminformaticsDataSource : CheminformaticsDataSource {
 
         return result.toIntArray()
     }
+
+    override suspend fun getSmiles(molecule: Molecule): Result<String, ChemistryError> =
+        withContext(Dispatchers.Default) {
+            val mol = molecule.toRWMol(sanitize = true)
+            try {
+                Result.Success(RDKFuncs.MolToSmiles(mol))
+            } catch (_: Exception) {
+                Result.Error(ChemistryError.SanitizationFailed)
+            } finally {
+                mol.delete()
+            }
+        }
 }

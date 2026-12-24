@@ -26,6 +26,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ligand.shared.generated.resources.Res
 import org.ligand.app.core.domain.DataError
+import org.ligand.app.core.domain.NetworkError
+import org.ligand.app.core.domain.Result
 import org.ligand.app.core.domain.onError
 import org.ligand.app.core.domain.onSuccess
 import org.ligand.app.editor.domain.Bond
@@ -34,6 +36,8 @@ import org.ligand.app.editor.domain.ChemicalExportFormat
 import org.ligand.app.editor.domain.CheminformaticsDataSource
 import org.ligand.app.editor.domain.ImageExportFormat
 import org.ligand.app.editor.domain.Molecule
+import org.ligand.app.editor.domain.MoleculeNames
+import org.ligand.app.editor.domain.OpenclaturaDataSource
 import org.ligand.app.editor.domain.PubchemDataSource
 import org.ligand.app.editor.domain.computeEpmMeshData
 import kotlin.math.PI
@@ -44,7 +48,8 @@ import kotlin.uuid.Uuid
 
 class MoleculePaneViewModel(
     private val cheminformaticsDataSource: CheminformaticsDataSource,
-    private val pubchemDataSource: PubchemDataSource
+    private val pubchemDataSource: PubchemDataSource,
+    private val openclaturaDataSource: OpenclaturaDataSource
 ) :
     ViewModel() {
     private val _state = MutableStateFlow(MoleculePaneState())
@@ -234,45 +239,74 @@ class MoleculePaneViewModel(
 
     private fun fetchMoleculeNames(molecule: Molecule) {
         moleculeNamesJob?.cancel()
-        viewModelScope.launch {
-            cheminformaticsDataSource.getInchiKey(molecule)
-                .onSuccess { key ->
-                    moleculeNamesJob = viewModelScope.launch {
-                        pubchemDataSource.getMoleculeNames(key)
-                            .onSuccess { names ->
-                                _state.update {
-                                    it.copy(
-                                        properties = it.properties?.copy(
-                                            iupacName = names.iupacName,
-                                            synonym = names.synonym
-                                        ),
-                                        isNamesLoading = false,
-                                        namesError = null,
-                                    )
-                                }
-                            }
-                            .onError { error ->
-                                _state.update {
-                                    it.copy(
-                                        properties = it.properties?.copy(
-                                            iupacName = null,
-                                            synonym = null
-                                        ),
-                                        isNamesLoading = false,
-                                        namesError = error
-                                    )
-                                }
-                            }
-                    }
+        moleculeNamesJob = viewModelScope.launch {
+            _state.update { it.copy(isNamesLoading = true, namesError = null) }
+
+            var pubchemNames: MoleculeNames? = null
+            var pubchemError: NetworkError? = null
+
+            when (val key = cheminformaticsDataSource.getInchiKey(molecule)) {
+                is Result.Success -> when (val result =
+                    pubchemDataSource.getMoleculeNames(key.data)) {
+                    is Result.Success -> pubchemNames = result.data
+                    is Result.Error -> pubchemError = result.error
                 }
-                .onError {
-                    _state.update {
+
+                is Result.Error -> Unit
+            }
+
+            val pubchemIupacName = pubchemNames?.iupacName?.takeIf { it.isNotBlank() }
+            if (pubchemIupacName != null) {
+                _state.update {
+                    it.copy(
+                        properties = it.properties?.copy(
+                            iupacName = pubchemIupacName,
+                            synonym = pubchemNames.synonym
+                        ),
+                        isNamesLoading = false,
+                        namesError = null
+                    )
+                }
+                return@launch
+            }
+
+            when (val smiles = cheminformaticsDataSource.getSmiles(molecule)) {
+                is Result.Success -> when (val result =
+                    openclaturaDataSource.getIupacName(smiles.data)) {
+                    is Result.Success -> _state.update {
                         it.copy(
-                            properties = it.properties?.copy(iupacName = null, synonym = null),
+                            properties = it.properties?.copy(
+                                iupacName = result.data,
+                                synonym = pubchemNames?.synonym
+                            ),
                             isNamesLoading = false,
+                            namesError = null
+                        )
+                    }
+
+                    is Result.Error -> _state.update {
+                        it.copy(
+                            properties = it.properties?.copy(
+                                iupacName = null,
+                                synonym = pubchemNames?.synonym
+                            ),
+                            isNamesLoading = false,
+                            namesError = result.error
                         )
                     }
                 }
+
+                is Result.Error -> _state.update {
+                    it.copy(
+                        properties = it.properties?.copy(
+                            iupacName = null,
+                            synonym = pubchemNames?.synonym
+                        ),
+                        isNamesLoading = false,
+                        namesError = pubchemError ?: NetworkError.Unknown
+                    )
+                }
+            }
         }
     }
 
